@@ -1,0 +1,17 @@
+{
+  "steps": [
+    { "name": "Synth",  "tool": "ecc", "state": "Success", "runtime": "00:00:42", "peak memory (mb)": 812,  "info": {} },
+    { "name": "Floor",  "tool": "ecc", "state": "Success", "runtime": "00:00:11", "peak memory (mb)": 640,  "info": {} },
+    { "name": "Fanout", "tool": "ecc", "state": "Success", "runtime": "00:00:05", "peak memory (mb)": 655,  "info": {} },
+    { "name": "Place",  "tool": "ecc", "state": "Success", "runtime": "00:01:58", "peak memory (mb)": 1820, "info": {} },
+    { "name": "CTS",    "tool": "ecc", "state": "Success", "runtime": "00:00:37", "peak memory (mb)": 1710, "info": {} },
+    { "name": "Legal",  "tool": "ecc", "state": "Success", "runtime": "00:00:22", "peak memory (mb)": 1690, "info": {} },
+    { "name": "Route",  "tool": "ecc", "state": "Success", "runtime": "00:04:03", "peak memory (mb)": 2340, "info": {} },
+    { "name": "DRC",    "tool": "ecc", "state": "Success", "runtime": "00:00:58", "peak memory (mb)": 1450, "info": {} },
+    { "name": "LVS",    "tool": "ecc", "state": "Success", "runtime": "00:00:44", "peak memory (mb)": 1380, "info": {} },
+    { "name": "Filler", "tool": "ecc", "state": "Success", "runtime": "00:00:09", "peak memory (mb)": 1210, "info": {} },
+    { "name": "RCX",    "tool": "ecc", "state": "Success", "runtime": "00:01:12", "peak memory (mb)": 1600, "info": {} },
+    { "name": "STA",    "tool": "ecc", "state": "Success", "runtime": "00:00:51", "peak memory (mb)": 990,  "info": {} },
+    { "name": "Harden", "tool": "ecc", "state": "Success", "runtime": "00:00:33", "peak memory (mb)": 1120, "info": {} }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "Design": "chip_top",
+  "Top module": "chip_top",
+  "PDK": "ihp-sg13g2",
+  "Clock": "clk",
+  "Frequency max [MHz]": 100,
+  "Core.Utilitization": 45
+}

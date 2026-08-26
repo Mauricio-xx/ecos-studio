@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ecos-librelane-runtime"
+version = "0.0.1"
+description = "ECC-protocol-compatible LibreLane flow sidecar for ECOS Studio (IHP PDKs)"
+readme = "README.md"
+requires-python = ">=3.9"
+# librelane is intentionally NOT a hard dependency: the sidecar runs in dry mode
+# without it, and in real mode it is provided by the flow environment (nix devshell
+# / venv) selected via ECOS_LIBRELANE_PYTHON.
+dependencies = []
+
+[project.scripts]
+ecos-librelane-runtime = "ecos_librelane_runtime.__main__:main"
+
+[tool.setuptools]
+packages = ["ecos_librelane_runtime"]
