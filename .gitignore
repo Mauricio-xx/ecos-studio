@@ -22,6 +22,7 @@ docs/
 
 # Local development journal
 /dev_log.md
+/SESSION_LOG.md
 
 # Resource Manager runtime cache and manifests
 *.json.bak
