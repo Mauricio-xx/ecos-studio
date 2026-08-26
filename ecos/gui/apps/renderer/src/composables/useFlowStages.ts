@@ -10,6 +10,7 @@ import {
   readWorkspaceFlowResourceApi,
 } from '@/api/workspaceResources'
 import { useWorkspaceLifecycle } from './useWorkspaceLifecycle'
+import { profileFor } from '@ecos-studio/shared'
 import {
   consumePendingHomeRunArtifactReset,
   isHomeRunArtifactResetPending,
@@ -417,10 +418,13 @@ export function useFlowStages() {
     try {
       const workspaceHandle = workspaceSession?.value?.workspaceId ?? ''
       const flowData = await workspaceLifecycle.runForSession(sessionId, async () => {
-        // ECC-FE owns its workspace handle through DesignRuntime. The shared
-        // ECC snapshot API only understands backend workspace handles, so
-        // frontend projects must continue to read their complete flow.json.
-        if (!workspaceHandle || currentProject.value?.designTool === 'frontend') {
+        // Legacy-flow runtimes (ecc-fe, LibreLane) own their workspace handle and
+        // mirror flow.json to disk. The shared ECC snapshot API only understands
+        // backend workspace handles, so those projects read their flow.json direct.
+        if (
+          !workspaceHandle ||
+          profileFor(currentProject.value?.designTool ?? 'backend').flowApi === 'legacy'
+        ) {
           return await readFrontendFlowWithRetry(isCurrent)
         }
         const snapshot = await getWorkspaceRuntimeSnapshotApi(workspaceHandle)

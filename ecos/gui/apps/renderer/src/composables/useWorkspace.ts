@@ -4,6 +4,7 @@ import type {
   DesktopSettingsValue,
   WorkspaceDirectoryReplacement,
 } from '@ecos-studio/shared'
+import { profileFor } from '@ecos-studio/shared'
 import type { Project, ProjectStatus, WorkspaceConfig } from '../types'
 import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
@@ -584,9 +585,9 @@ export function useWorkspace() {
         workspaceLifecycle.setSessionLoading(session.sessionId)
         const restoredDesignTool = restored.designTool ?? 'backend'
         const response =
-          restoredDesignTool === 'frontend'
-            ? await loadWorkspaceApi(normalizedBoundPath, restoredDesignTool)
-            : await loadWorkspaceApi(normalizedBoundPath)
+          restoredDesignTool === 'backend'
+            ? await loadWorkspaceApi(normalizedBoundPath)
+            : await loadWorkspaceApi(normalizedBoundPath, restoredDesignTool)
         if (!workspaceLifecycle.isCurrentSession(session.sessionId)) return
         if (response.response === 'success') {
           const resolvedPath = normalizePath(
@@ -790,9 +791,9 @@ export function useWorkspace() {
 
       // 3. Load project state through the selected persistent RPC runtime.
       const response =
-        requestedDesignTool === 'frontend'
-          ? await loadWorkspaceApi(selectedPath, requestedDesignTool)
-          : await loadWorkspaceApi(selectedPath)
+        requestedDesignTool === 'backend'
+          ? await loadWorkspaceApi(selectedPath)
+          : await loadWorkspaceApi(selectedPath, requestedDesignTool)
       if (response.response === 'success') {
         candidateWorkspaceHandle = workspaceRuntimeIdFromResponseData(
           response.data,
@@ -1256,7 +1257,9 @@ export function useWorkspace() {
 
         response = await createWorkspaceApi({
           directory: selectedPath,
-          designTool: 'backend',
+          // Backend-shaped create payload; the design tool selects the runtime
+          // (ecc backend or LibreLane) that receives it.
+          designTool,
           pdk: pdkName,
           pdk_root: resolvedPdkRoot,
           parameters: backendParameters,
@@ -1601,12 +1604,12 @@ export function useWorkspace() {
     handledRuntimeProtocolEvents.clear()
 
     const client =
-      designTool === 'frontend'
-        ? runtimeEventApi.createRuntimeEventClient(workspaceId, {
+      designTool === 'backend'
+        ? runtimeEventApi.createRuntimeEventClient(workspaceId)
+        : runtimeEventApi.createRuntimeEventClient(workspaceId, {
             designTool,
             workspaceDirectory: currentProject.value?.path,
           })
-        : runtimeEventApi.createRuntimeEventClient(workspaceId)
 
     // 注册通用处理器，收集所有通知到 runtimeEvents
     client.onAll((response) => {
@@ -1754,16 +1757,15 @@ export function useWorkspace() {
       return null
     }
 
-    // A frontend full-flow step is already reflected by the live runtime
-    // event. Its flow.json write can lag behind that event, so reloading the
-    // resource here would immediately roll the visible step back. The final
-    // task_complete event still performs the broad authoritative refresh.
-    if (
-      (eventDesignTool === 'frontend' ||
-        currentProject.value?.designTool === 'frontend') &&
-      cmd === 'rtl2gds' &&
-      eventType === 'step_complete'
-    ) {
+    // A legacy full-flow step is already reflected by the live runtime event.
+    // Its flow.json write can lag behind that event, so reloading the resource
+    // here would immediately roll the visible step back. The final task_complete
+    // event still performs the broad authoritative refresh.
+    const legacyFlowEvent =
+      (eventDesignTool != null &&
+        profileFor(eventDesignTool as DesignTool).flowApi === 'legacy') ||
+      profileFor(currentProject.value?.designTool ?? 'backend').flowApi === 'legacy'
+    if (legacyFlowEvent && cmd === 'rtl2gds' && eventType === 'step_complete') {
       return null
     }
 

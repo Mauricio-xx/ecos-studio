@@ -10,7 +10,7 @@ import {
   startStepOperationApi,
   type RunStepResponse,
 } from '@/api/flow'
-import type { DesignTool } from '@ecos-studio/shared'
+import { type DesignTool, profileFor } from '@ecos-studio/shared'
 import type { WorkspaceInvalidationScope } from './useWorkspaceLifecycle'
 import {
   clearHomeRunArtifactResetAwaitingBackendStart,
@@ -136,16 +136,23 @@ export function useFlowRunner() {
     return currentProject.value?.designTool ?? 'backend'
   }
 
+  // Legacy-flow runtimes (ecc-fe, LibreLane) drive the synchronous flow.run/
+  // flow.run_step API; the backend (ecc) uses the async operation protocol. Route
+  // by capability so a new legacy runtime needs no new branch here.
+  function isLegacyFlowRuntime(tool: DesignTool = getCurrentDesignTool()): boolean {
+    return profileFor(tool).flowApi === 'legacy'
+  }
+
   function runtimeRequestScope(
     directory: string,
   ):
-    | { designTool: 'frontend'; directory: string; workspaceHandle: string }
+    | { designTool: DesignTool; directory: string; workspaceHandle: string }
     | { directory: string; workspaceHandle: string }
     | null {
     const designTool = getCurrentDesignTool()
     const workspaceHandle = getCurrentWorkspaceHandle()
     if (!workspaceHandle) return null
-    if (designTool === 'frontend') {
+    if (isLegacyFlowRuntime(designTool)) {
       return { designTool, directory, workspaceHandle }
     }
     return { directory, workspaceHandle }
@@ -220,7 +227,7 @@ export function useFlowRunner() {
       const versionsBeforeRunStep = { ...resourceVersions.value }
       const runSessionId = workspaceSession.value.sessionId
 
-      if (getCurrentDesignTool() === 'frontend') {
+      if (isLegacyFlowRuntime()) {
         const result = await runStepApi({
           cmd: CMDEnum.run_step,
           data: {
@@ -282,9 +289,9 @@ export function useFlowRunner() {
       })
     } finally {
       clearTransientInteractionLocks()
-      // Legacy frontend RPC calls resolve synchronously. Backend operations
-      // release this lock from observeRuntimeOperation after terminal state.
-      if (getCurrentDesignTool() === 'frontend') {
+      // Legacy RPC calls resolve synchronously. Backend operations release this
+      // lock from observeRuntimeOperation after terminal state.
+      if (isLegacyFlowRuntime()) {
         clearFlowExecutionActiveForWorkspace(directory)
       }
     }
@@ -334,7 +341,7 @@ export function useFlowRunner() {
     // rerun-prepared boundary. The awaiting marker is only meaningful for the
     // asynchronous ECC operation, where a stale Home snapshot can arrive
     // before the first authoritative step event.
-    if (options.rerun && designTool !== 'frontend') {
+    if (options.rerun && !isLegacyFlowRuntime(designTool)) {
       markHomeRunArtifactResetAwaitingBackendStart(directory)
     }
     markFlowExecutionActiveForWorkspace(directory)
@@ -345,7 +352,7 @@ export function useFlowRunner() {
       console.log(`Starting ${flowLabel}...`)
       const runSessionId = workspaceSession.value.sessionId
 
-      if (designTool === 'frontend') {
+      if (isLegacyFlowRuntime(designTool)) {
         const result = await rtl2gdsApi({
           cmd: CMDEnum.rtl2gds,
           data: {
@@ -407,10 +414,10 @@ export function useFlowRunner() {
       })
     } finally {
       clearTransientInteractionLocks()
-      // Frontend RPC completes synchronously and has no backend rerun-prepared
+      // Legacy RPC completes synchronously and has no backend rerun-prepared
       // event to consume the marker. Backend operations consume it from the
       // runtime protocol (or the catch path when startFlow fails).
-      if (designTool === 'frontend') {
+      if (isLegacyFlowRuntime(designTool)) {
         clearHomeRunArtifactResetAwaitingBackendStart(directory)
         clearFlowExecutionActiveForWorkspace(directory)
       }
