@@ -26,6 +26,11 @@ import {
   frontendRuntimeEventFromNotification,
 } from '../services/frontendRpcRuntime'
 import { FrontendRpcRuntimeService } from '../services/frontendRpcRuntimeService'
+import {
+  createLibreLaneRpcLaunchResolver,
+  libreLaneRuntimeEventFromNotification,
+} from '../services/libreLaneRpcRuntime'
+import { LibreLaneRpcRuntimeService } from '../services/libreLaneRpcRuntimeService'
 import { ChipViewerService } from '../services/chipViewerService'
 import { configureElectronLoggerFile, electronLogger } from '../services/logger'
 import {
@@ -66,6 +71,7 @@ let services: {
   codexDependencyService: CodexDependencyService
   eccRuntimeService: EccRpcRuntimeService
   frontendRpcRuntimeService: FrontendRpcRuntimeService
+  libreLaneRpcRuntimeService: LibreLaneRpcRuntimeService
   projectManagementReadService: ProjectManagementReadService
   projectManifestService: ProjectManifestService
   settingsStore: SettingsStore
@@ -176,13 +182,6 @@ function getDesktopServices() {
     lazyWorkspaceOpen: true,
     snapshotLoader: (directory) => new WorkspaceSnapshotLoader().load(directory),
   })
-  installRuntimeQuitGuard({
-    app,
-    onShutdownError: (error) => {
-      electronLogger.error('[runtime] Failed to shut down ECC sidecars', error)
-    },
-    runtime: eccRuntimeService,
-  })
   const frontendRpcCore = new EccRpcRuntimeService({
     createSidecar: (directory, onEvent) =>
       new EccRpcSidecarProcess({
@@ -209,13 +208,45 @@ function getDesktopServices() {
   const frontendRpcRuntimeService = new FrontendRpcRuntimeService({
     runtime: frontendRpcCore,
   })
+  const libreLaneRpcCore = new EccRpcRuntimeService({
+    createSidecar: (directory, onEvent) =>
+      new EccRpcSidecarProcess({
+        env: runtimeEnv,
+        envProvider: runtimeEnvProvider,
+        logDirectoryProvider: () =>
+          resolveEccSidecarLogDirectory(getLogSessionDirectory()),
+        onEvent,
+        onNotification: (notification) => {
+          const event = libreLaneRuntimeEventFromNotification(
+            notification.method,
+            notification.params,
+          )
+          if (event) onEvent(event)
+        },
+        resolveLaunch: createLibreLaneRpcLaunchResolver({
+          env: runtimeEnv,
+          runtimeRootSearchRoots: app.isPackaged ? [] : [process.cwd(), app.getAppPath()],
+        }),
+      }),
+  })
+  const libreLaneRpcRuntimeService = new LibreLaneRpcRuntimeService({
+    runtime: libreLaneRpcCore,
+  })
+  installRuntimeQuitGuard({
+    app,
+    onShutdownError: (error) => {
+      electronLogger.error('[runtime] Failed to shut down flow sidecars', error)
+    },
+    runtimes: [eccRuntimeService, libreLaneRpcRuntimeService],
+  })
   const workspaceService = new WorkspaceService({
     projectScopeProvider: projectScopeService,
     replacementJournalDirectory: join(app.getPath('userData'), 'workspace-replacements'),
     runtimeMutationGuard: {
       isWorkspaceRuntimeActive: async (directory) =>
         eccRuntimeService.isWorkspaceRuntimeActive(directory) ||
-        frontendRpcRuntimeService.isWorkspaceRuntimeActive(directory),
+        frontendRpcRuntimeService.isWorkspaceRuntimeActive(directory) ||
+        libreLaneRpcRuntimeService.isWorkspaceRuntimeActive(directory),
     },
   })
   const projectManifestService = new ProjectManifestService(
@@ -262,6 +293,7 @@ function getDesktopServices() {
   services = {
     appInfoService,
     frontendRpcRuntimeService,
+    libreLaneRpcRuntimeService,
     chipViewerService,
     codexDependencyService,
     eccRuntimeService,
@@ -309,6 +341,7 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       },
       eccRuntimeService: desktopServices.eccRuntimeService,
       frontendRpcRuntimeService: desktopServices.frontendRpcRuntimeService,
+      libreLaneRpcRuntimeService: desktopServices.libreLaneRpcRuntimeService,
       projectManagementReadService: desktopServices.projectManagementReadService,
       projectManifestService: desktopServices.projectManifestService,
       resourceManagerService: desktopServices.resourceManagerService,

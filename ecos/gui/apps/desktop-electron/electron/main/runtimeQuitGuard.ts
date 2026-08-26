@@ -14,7 +14,7 @@ export interface RuntimeQuitGuardRuntime {
 export interface RuntimeQuitGuardOptions {
   app: RuntimeQuitGuardApp
   onShutdownError(error: unknown): void
-  runtime: RuntimeQuitGuardRuntime
+  runtimes: RuntimeQuitGuardRuntime[]
 }
 
 const safeBoundaryEventTypes = new Set([
@@ -30,6 +30,7 @@ const safeBoundaryEventTypes = new Set([
  * shutdown decision, never for high-frequency log notifications.
  */
 export function installRuntimeQuitGuard(options: RuntimeQuitGuardOptions): void {
+  const runtimes = options.runtimes
   let quitApproved = false
   let quitPending = false
   let shutdownInFlight = false
@@ -37,11 +38,12 @@ export function installRuntimeQuitGuard(options: RuntimeQuitGuardOptions): void 
   const requestShutdown = (): void => {
     if (!quitPending || shutdownInFlight) return
     shutdownInFlight = true
-    void options.runtime
-      .rpcShutdown()
-      .then((result) => {
+    // Quit only when EVERY runtime agrees to stop. A single idle runtime must not
+    // approve the quit while another is mid-flow (e.g. an hours-long LibreLane run).
+    void Promise.all(runtimes.map((runtime) => runtime.rpcShutdown()))
+      .then((results) => {
         shutdownInFlight = false
-        if (result.deferred) return
+        if (results.some((result) => result.deferred)) return
         quitApproved = true
         options.app.quit()
       })
@@ -51,10 +53,12 @@ export function installRuntimeQuitGuard(options: RuntimeQuitGuardOptions): void 
       })
   }
 
-  options.runtime.onEvent((event) => {
-    if (!quitPending || !shouldRetryShutdown(event, options.runtime)) return
-    requestShutdown()
-  })
+  for (const runtime of runtimes) {
+    runtime.onEvent((event) => {
+      if (!quitPending || !shouldRetryShutdown(event, runtimes)) return
+      requestShutdown()
+    })
+  }
 
   options.app.on('before-quit', (event) => {
     if (quitApproved) return
@@ -66,9 +70,9 @@ export function installRuntimeQuitGuard(options: RuntimeQuitGuardOptions): void 
 
 function shouldRetryShutdown(
   event: EccRuntimeEvent,
-  runtime: RuntimeQuitGuardRuntime,
+  runtimes: RuntimeQuitGuardRuntime[],
 ): boolean {
-  if (!runtime.hasPendingRuntimeWork()) return true
+  if (!runtimes.some((runtime) => runtime.hasPendingRuntimeWork())) return true
   if (event.type === 'runtime.idle' || event.type === 'runtime.exited') return true
   return event.type === 'runtime.protocol' && safeBoundaryEventTypes.has(event.event.type)
 }

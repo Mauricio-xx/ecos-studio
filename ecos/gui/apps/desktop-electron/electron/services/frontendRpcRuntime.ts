@@ -3,96 +3,25 @@ import { dirname, join } from 'node:path'
 import type { EccRuntimeEvent } from '@ecos-studio/shared'
 import type { EccRpcSidecarLaunch } from './eccRpc/sidecarProcess'
 import { resolveFrontendDevelopmentRoot } from './frontendDevelopmentRoot'
-
-let legacyFrontendProtocolSequence = 0
+import {
+  createLegacyRuntimeEventNormalizer,
+  legacyRuntimeEventFromNotification,
+} from './legacyRuntimeEvent'
 
 export interface FrontendRpcLaunchResolverOptions {
   env?: NodeJS.ProcessEnv
   frontendRootSearchRoots?: string[]
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null
-}
-
-function firstMessage(value: unknown): string | undefined {
-  if (typeof value === 'string' && value.trim()) return value
-  if (!Array.isArray(value)) return undefined
-  const message = value.find((item) => typeof item === 'string' && item.trim())
-  return typeof message === 'string' ? message : undefined
-}
-
-function frontendCommandMethod(command: unknown): string | null {
-  if (command === 'rtl2gds') return 'flow.run'
-  if (command === 'run_step') return 'flow.run_step'
-  return null
-}
-
+/** Map an ecc-fe `runtime.event` notification to the shared renderer event. */
 export function frontendRuntimeEventFromNotification(
   notificationMethod: string,
   params: unknown,
 ): EccRuntimeEvent | null {
-  if (notificationMethod !== 'runtime.event') return null
-  const payload = asRecord(params)
-  if (!payload || payload.type !== 'event') return null
-
-  const data = asRecord(payload.data) ?? {}
-  const method = frontendCommandMethod(payload.cmd)
-  const phase = typeof payload.phase === 'string' ? payload.phase : ''
-  if (!method || !phase) return null
-
-  const normalizedData =
-    phase === 'subflow.stage'
-      ? {
-          ...data,
-          runtimeProtocolType: 'subflow.stage',
-          subflowPeakMemory: data.peak_memory_mb,
-          subflowRuntime: data.runtime,
-          subflowStep: data.subflow_step,
-        }
-      : data
-
-  return {
-    data: normalizedData,
-    message: firstMessage(payload.message),
-    method,
-    phase,
-    step: typeof normalizedData.step === 'string' ? normalizedData.step : undefined,
-    type: 'operation.progress',
-    workspaceDirectory:
-      typeof normalizedData.directory === 'string' ? normalizedData.directory : undefined,
-  }
+  return legacyRuntimeEventFromNotification(notificationMethod, params)
 }
 
-function stringValue(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value : undefined
-}
-
-function protocolTypeForFrontendProgress(
-  event: Extract<EccRuntimeEvent, { type: 'operation.progress' }>,
-): 'step.started' | 'step.completed' | 'subflow.stage' | null {
-  if (event.phase === 'started') return 'step.started'
-  if (event.phase === 'subflow.stage') return 'subflow.stage'
-  if (event.phase === 'completed' || event.phase === 'failed') return 'step.completed'
-
-  const state = stringValue(event.data?.state)?.toLowerCase()
-  return state &&
-    [
-      'success',
-      'succeeded',
-      'complete',
-      'completed',
-      'failed',
-      'failure',
-      'error',
-      'invalid',
-      'incomplete',
-    ].includes(state)
-    ? 'step.completed'
-    : null
-}
+const normalizeFrontendEvent = createLegacyRuntimeEventNormalizer('frontend-legacy')
 
 /**
  * Convert the legacy ECC-FE progress stream to the same protocol consumed by
@@ -100,57 +29,7 @@ function protocolTypeForFrontendProgress(
  * no renderer feature should need to know which sidecar produced the event.
  */
 export function normalizeFrontendRuntimeEvent(event: EccRuntimeEvent): EccRuntimeEvent {
-  if (event.type !== 'operation.progress') return event
-
-  const protocolType = protocolTypeForFrontendProgress(event)
-  const operationId = event.operationId
-  const workspaceHandle = event.workspaceHandle
-  if (!protocolType || !operationId || !workspaceHandle) return event
-
-  const data = event.data ?? {}
-  const step = stringValue(data.step) ?? stringValue(event.step)
-  const rawState = stringValue(data.state)
-  const state =
-    rawState ??
-    (protocolType === 'step.started'
-      ? 'Ongoing'
-      : event.phase === 'failed'
-        ? 'Incomplete'
-        : undefined)
-  const subflowStep = stringValue(data.subflowStep) ?? stringValue(data.subflow_step)
-  const subflowRuntime = stringValue(data.subflowRuntime) ?? stringValue(data.runtime)
-  const subflowPeakMemory =
-    typeof data.subflowPeakMemory === 'number'
-      ? data.subflowPeakMemory
-      : typeof data.peak_memory_mb === 'number'
-        ? data.peak_memory_mb
-        : undefined
-  const sequence = ++legacyFrontendProtocolSequence
-  const payload: Record<string, unknown> = {
-    ...data,
-    ...(step ? { step } : {}),
-    ...(state ? { state } : {}),
-    ...(subflowStep ? { subflowStep } : {}),
-    ...(subflowRuntime ? { subflowRuntime } : {}),
-    ...(subflowPeakMemory !== undefined ? { subflowPeakMemory } : {}),
-  }
-
-  return {
-    event: {
-      eventId: `frontend-legacy-${operationId}-${sequence}`,
-      kind: event.method === 'flow.run' ? 'flow' : 'step',
-      operationId,
-      origin: 'gui',
-      payload,
-      sequence,
-      timestamp: Date.now(),
-      type: protocolType,
-      workspaceId: workspaceHandle,
-    },
-    type: 'runtime.protocol',
-    ...(event.workspaceDirectory ? { workspaceDirectory: event.workspaceDirectory } : {}),
-    workspaceHandle,
-  }
+  return normalizeFrontendEvent(event)
 }
 
 function commandBasename(command: string): string {

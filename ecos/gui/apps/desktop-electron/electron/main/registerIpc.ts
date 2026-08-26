@@ -27,6 +27,7 @@ import {
   type DesignRuntimeWorkspaceOpenRequest,
   type DesignRuntimeWorkspaceSyncConfigRequest,
   type DesignTool,
+  profileFor,
   type DesktopDirectoryDialogOptions,
   type EccFlowRunRequest,
   type EccFlowRunStepRequest,
@@ -292,6 +293,30 @@ export interface DesktopBridgeServices {
     workspaceHome(workspaceHandle: string): Promise<unknown>
     workspaceInfo(workspaceHandle: string, step: string, id: string): Promise<unknown>
   }
+  libreLaneRpcRuntimeService: {
+    cancelOperationLegacy(
+      operationId?: string,
+    ): Promise<{ cancelled: boolean; operationId?: string }>
+    closeWorkspace(workspaceHandle: string): Promise<unknown>
+    createWorkspace(
+      payload: Record<string, unknown> & { directory: string },
+    ): Promise<unknown>
+    onEvent(listener: (event: EccRuntimeEvent) => void): () => void
+    openWorkspace(directory: string): Promise<unknown>
+    refreshConfig(workspaceHandle: string): Promise<unknown>
+    resetFlow(workspaceHandle: string): Promise<unknown>
+    rpcHello(): Promise<unknown>
+    rpcPing(): Promise<unknown>
+    rpcShutdown(): Promise<unknown>
+    runFlow(workspaceHandle: string, rerun?: boolean): Promise<unknown>
+    runStep(
+      workspaceHandle: string,
+      payload: Record<string, unknown> & { step: string },
+    ): Promise<unknown>
+    syncConfig(workspaceHandle: string, configPath: string): Promise<unknown>
+    workspaceHome(workspaceHandle: string): Promise<unknown>
+    workspaceInfo(workspaceHandle: string, step: string, id: string): Promise<unknown>
+  }
   eccRuntimeService: {
     acknowledgeDetachedStepRendered(
       request: EccRuntimeStepRenderedAckRequest,
@@ -439,7 +464,7 @@ function readWorkspaceHandleFromEvent(event: EccRuntimeEvent): string | undefine
 }
 
 function requireDesignTool(value: unknown): DesignTool {
-  if (value === 'backend' || value === 'frontend') return value
+  if (value === 'backend' || value === 'frontend' || value === 'librelane') return value
   throw new Error(`Unsupported design runtime: ${String(value)}`)
 }
 
@@ -817,6 +842,9 @@ export function registerIpc(
   services.eccRuntimeService.onEvent((payload) => deliverRuntimeEvent('backend', payload))
   services.frontendRpcRuntimeService.onEvent((payload) =>
     deliverRuntimeEvent('frontend', payload),
+  )
+  services.libreLaneRpcRuntimeService.onEvent((payload) =>
+    deliverRuntimeEvent('librelane', payload),
   )
 
   services.agentRuntimeService?.onEvent((payload) => {
@@ -1731,10 +1759,21 @@ export function registerIpc(
     )
   })
 
+  // Legacy-flow runtimes (ecc-fe, LibreLane) share a facade shape and the simple
+  // flow API; ecc (operations API) is the default. These two helpers route by
+  // capability instead of spreading `=== 'frontend'` checks across every handler.
+  const usesLegacyRuntime = (designTool: DesignTool): boolean =>
+    profileFor(designTool).flowApi === 'legacy'
+  const legacyRuntimeService = (designTool: DesignTool) =>
+    designTool === 'librelane'
+      ? services.libreLaneRpcRuntimeService
+      : services.frontendRpcRuntimeService
+
   handle(desktopApiIpcChannels.designRuntimeCancel, async (_event, request) => {
     const runtimeRequest = request as DesignRuntimeCancelRequest
-    return requireDesignTool(runtimeRequest.designTool) === 'frontend'
-      ? await services.frontendRpcRuntimeService.cancelOperationLegacy(
+    const designTool = requireDesignTool(runtimeRequest.designTool)
+    return usesLegacyRuntime(designTool)
+      ? await legacyRuntimeService(designTool).cancelOperationLegacy(
           runtimeRequest.operationId,
         )
       : await services.eccRuntimeService.cancelOperationLegacy(runtimeRequest.operationId)
@@ -1744,8 +1783,8 @@ export function registerIpc(
     const designTool = requireDesignTool(
       (request as DesignRuntimeTargetRequest).designTool,
     )
-    return designTool === 'frontend'
-      ? await services.frontendRpcRuntimeService.rpcHello()
+    return usesLegacyRuntime(designTool)
+      ? await legacyRuntimeService(designTool).rpcHello()
       : await services.eccRuntimeService.rpcHello()
   })
 
@@ -1753,8 +1792,8 @@ export function registerIpc(
     const designTool = requireDesignTool(
       (request as DesignRuntimeTargetRequest).designTool,
     )
-    return designTool === 'frontend'
-      ? await services.frontendRpcRuntimeService.rpcPing()
+    return usesLegacyRuntime(designTool)
+      ? await legacyRuntimeService(designTool).rpcPing()
       : await services.eccRuntimeService.rpcPing()
   })
 
@@ -1762,8 +1801,8 @@ export function registerIpc(
     const designTool = requireDesignTool(
       (request as DesignRuntimeTargetRequest).designTool,
     )
-    return designTool === 'frontend'
-      ? await services.frontendRpcRuntimeService.rpcShutdown()
+    return usesLegacyRuntime(designTool)
+      ? await legacyRuntimeService(designTool).rpcShutdown()
       : await services.eccRuntimeService.rpcShutdown()
   })
 
@@ -1782,12 +1821,11 @@ export function registerIpc(
   handle(desktopApiIpcChannels.designRuntimeWorkspaceCreate, async (event, request) => {
     const runtimeRequest = request as DesignRuntimeWorkspaceCreateRequest
     const designTool = requireDesignTool(runtimeRequest.designTool)
-    const result =
-      designTool === 'frontend'
-        ? await services.frontendRpcRuntimeService.createWorkspace(runtimeRequest.payload)
-        : await services.eccRuntimeService.createWorkspace(
-            runtimeRequest.payload as unknown as EccWorkspaceCreateRequest,
-          )
+    const result = usesLegacyRuntime(designTool)
+      ? await legacyRuntimeService(designTool).createWorkspace(runtimeRequest.payload)
+      : await services.eccRuntimeService.createWorkspace(
+          runtimeRequest.payload as unknown as EccWorkspaceCreateRequest,
+        )
     const workspaceHandle = workspaceHandleFromResult(result)
     if (workspaceHandle) {
       trackWorkspaceHandle(
@@ -1806,12 +1844,11 @@ export function registerIpc(
   handle(desktopApiIpcChannels.designRuntimeWorkspaceOpen, async (event, request) => {
     const runtimeRequest = request as DesignRuntimeWorkspaceOpenRequest
     const designTool = requireDesignTool(runtimeRequest.designTool)
-    const result =
-      designTool === 'frontend'
-        ? await services.frontendRpcRuntimeService.openWorkspace(runtimeRequest.directory)
-        : await services.eccRuntimeService.openWorkspace({
-            directory: runtimeRequest.directory,
-          })
+    const result = usesLegacyRuntime(designTool)
+      ? await legacyRuntimeService(designTool).openWorkspace(runtimeRequest.directory)
+      : await services.eccRuntimeService.openWorkspace({
+          directory: runtimeRequest.directory,
+        })
     const workspaceHandle = workspaceHandleFromResult(result)
     if (workspaceHandle) {
       trackWorkspaceHandle(
@@ -1844,10 +1881,8 @@ export function registerIpc(
     }
 
     const closePromise = Promise.resolve().then(() =>
-      designTool === 'frontend'
-        ? services.frontendRpcRuntimeService.closeWorkspace(
-            runtimeRequest.workspaceHandle,
-          )
+      usesLegacyRuntime(designTool)
+        ? legacyRuntimeService(designTool).closeWorkspace(runtimeRequest.workspaceHandle)
         : services.eccRuntimeService.closeWorkspace({
             workspaceHandle: runtimeRequest.workspaceHandle,
           }),
@@ -1861,8 +1896,9 @@ export function registerIpc(
 
   handle(desktopApiIpcChannels.designRuntimeWorkspaceHome, async (_event, request) => {
     const runtimeRequest = request as DesignRuntimeWorkspaceHandleRequest
-    return requireDesignTool(runtimeRequest.designTool) === 'frontend'
-      ? await services.frontendRpcRuntimeService.workspaceHome(
+    const designTool = requireDesignTool(runtimeRequest.designTool)
+    return usesLegacyRuntime(designTool)
+      ? await legacyRuntimeService(designTool).workspaceHome(
           runtimeRequest.workspaceHandle,
         )
       : await services.eccRuntimeService.workspaceHome({
@@ -1872,8 +1908,9 @@ export function registerIpc(
 
   handle(desktopApiIpcChannels.designRuntimeWorkspaceInfo, async (_event, request) => {
     const runtimeRequest = request as DesignRuntimeWorkspaceInfoRequest
-    return requireDesignTool(runtimeRequest.designTool) === 'frontend'
-      ? await services.frontendRpcRuntimeService.workspaceInfo(
+    const designTool = requireDesignTool(runtimeRequest.designTool)
+    return usesLegacyRuntime(designTool)
+      ? await legacyRuntimeService(designTool).workspaceInfo(
           runtimeRequest.workspaceHandle,
           runtimeRequest.step,
           runtimeRequest.id,
@@ -1887,8 +1924,9 @@ export function registerIpc(
     desktopApiIpcChannels.designRuntimeWorkspaceRefreshConfig,
     async (_event, request) => {
       const runtimeRequest = request as DesignRuntimeWorkspaceHandleRequest
-      return requireDesignTool(runtimeRequest.designTool) === 'frontend'
-        ? await services.frontendRpcRuntimeService.refreshConfig(
+      const designTool = requireDesignTool(runtimeRequest.designTool)
+      return usesLegacyRuntime(designTool)
+        ? await legacyRuntimeService(designTool).refreshConfig(
             runtimeRequest.workspaceHandle,
           )
         : await services.eccRuntimeService.refreshConfig(runtimeRequest)
@@ -1899,8 +1937,9 @@ export function registerIpc(
     desktopApiIpcChannels.designRuntimeWorkspaceSyncConfig,
     async (_event, request) => {
       const runtimeRequest = request as DesignRuntimeWorkspaceSyncConfigRequest
-      return requireDesignTool(runtimeRequest.designTool) === 'frontend'
-        ? await services.frontendRpcRuntimeService.syncConfig(
+      const designTool = requireDesignTool(runtimeRequest.designTool)
+      return usesLegacyRuntime(designTool)
+        ? await legacyRuntimeService(designTool).syncConfig(
             runtimeRequest.workspaceHandle,
             runtimeRequest.configPath,
           )
@@ -1914,18 +1953,18 @@ export function registerIpc(
     desktopApiIpcChannels.designRuntimeWorkspaceResetFlow,
     async (_event, request) => {
       const runtimeRequest = request as DesignRuntimeWorkspaceHandleRequest
-      return requireDesignTool(runtimeRequest.designTool) === 'frontend'
-        ? await services.frontendRpcRuntimeService.resetFlow(
-            runtimeRequest.workspaceHandle,
-          )
+      const designTool = requireDesignTool(runtimeRequest.designTool)
+      return usesLegacyRuntime(designTool)
+        ? await legacyRuntimeService(designTool).resetFlow(runtimeRequest.workspaceHandle)
         : await services.eccRuntimeService.resetFlow(runtimeRequest)
     },
   )
 
   handle(desktopApiIpcChannels.designRuntimeFlowRun, async (_event, request) => {
     const runtimeRequest = request as DesignRuntimeFlowRunRequest
-    return requireDesignTool(runtimeRequest.designTool) === 'frontend'
-      ? await services.frontendRpcRuntimeService.runFlow(
+    const designTool = requireDesignTool(runtimeRequest.designTool)
+    return usesLegacyRuntime(designTool)
+      ? await legacyRuntimeService(designTool).runFlow(
           runtimeRequest.workspaceHandle,
           Boolean(runtimeRequest.rerun),
         )
@@ -1936,8 +1975,9 @@ export function registerIpc(
 
   handle(desktopApiIpcChannels.designRuntimeFlowRunStep, async (_event, request) => {
     const runtimeRequest = request as DesignRuntimeFlowRunStepRequest
-    return requireDesignTool(runtimeRequest.designTool) === 'frontend'
-      ? await services.frontendRpcRuntimeService.runStep(runtimeRequest.workspaceHandle, {
+    const designTool = requireDesignTool(runtimeRequest.designTool)
+    return usesLegacyRuntime(designTool)
+      ? await legacyRuntimeService(designTool).runStep(runtimeRequest.workspaceHandle, {
           ...runtimeRequest.options,
           rerun: Boolean(runtimeRequest.rerun),
           step: runtimeRequest.step,
