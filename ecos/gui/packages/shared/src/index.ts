@@ -192,6 +192,8 @@ export type {
   WorkspaceStatus,
   WorkspaceSummary,
 } from './types/workspace.ts'
+export type { DesignRuntimeProfile } from './types/designRuntimeProfile.ts'
+export { DEFAULT_DESIGN_TOOL, profileFor } from './types/designRuntimeProfile.ts'
 export type {
   WorkspaceDesignFileAddResult,
   WorkspaceDesignFileEntry,

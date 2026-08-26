@@ -7,7 +7,7 @@ export type WorkspaceStatus =
   | 'in_progress'
   | 'not_started'
 
-export type DesignTool = 'backend' | 'frontend'
+export type DesignTool = 'backend' | 'frontend' | 'librelane'
 
 export interface WorkspaceSummary {
   id: string
