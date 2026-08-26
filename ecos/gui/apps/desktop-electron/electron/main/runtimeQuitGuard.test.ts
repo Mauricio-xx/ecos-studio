@@ -71,7 +71,7 @@ describe('installRuntimeQuitGuard', () => {
       },
     })
     runtime.shutdown.mockResolvedValueOnce({ ok: true })
-    installRuntimeQuitGuard({ app, onShutdownError: vi.fn(), runtime })
+    installRuntimeQuitGuard({ app, onShutdownError: vi.fn(), runtimes: [runtime] })
 
     expect(app.requestQuit()).toEqual({ prevented: true })
     await flushPromises()
@@ -109,6 +109,50 @@ describe('installRuntimeQuitGuard', () => {
     await flushPromises()
 
     expect(runtime.shutdown).toHaveBeenCalledTimes(2)
+    expect(app.quit).toHaveBeenCalledOnce()
+  })
+
+  it('does not quit while one runtime is idle but another is mid-flow', async () => {
+    const app = new FakeApp()
+    const idle = new FakeRuntime()
+    idle.hasPending = false
+    idle.shutdown.mockResolvedValue({ ok: true })
+    const busy = new FakeRuntime()
+    busy.hasPending = true
+    busy.shutdown.mockResolvedValueOnce({
+      deferred: true,
+      ok: false,
+      shutdownBarrier: {
+        operationId: 'op-ll',
+        safeToStop: false,
+        state: 'running',
+        step: 'OpenROAD.DetailedRouting',
+        workspaceId: 'ws-ll',
+      },
+    })
+    busy.shutdown.mockResolvedValueOnce({ ok: true })
+    installRuntimeQuitGuard({ app, onShutdownError: vi.fn(), runtimes: [idle, busy] })
+
+    // The idle runtime alone must not approve the quit: the busy one defers it.
+    expect(app.requestQuit()).toEqual({ prevented: true })
+    await flushPromises()
+    expect(app.quit).not.toHaveBeenCalled()
+
+    // When the busy runtime reaches a boundary and agrees to stop, quit proceeds.
+    busy.emit({
+      event: {
+        eventId: 'ws-ll:1',
+        operationId: 'op-ll',
+        origin: 'gui',
+        payload: { state: 'Success' },
+        sequence: 1,
+        timestamp: 1,
+        type: 'step.completed',
+        workspaceId: 'ws-ll',
+      },
+      type: 'runtime.protocol',
+    })
+    await flushPromises()
     expect(app.quit).toHaveBeenCalledOnce()
   })
 })
